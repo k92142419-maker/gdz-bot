@@ -65,7 +65,9 @@ def clean_text(t: str) -> str:
         "\\times": "×", "\\cdot": "·", "\\div": "÷", "\\pm": "±",
         "\\leq": "≤", "\\le": "≤", "\\geq": "≥", "\\ge": "≥",
         "\\neq": "≠", "\\ne": "≠", "\\approx": "≈", "\\pi": "π",
-        "\\sqrt": "√", "\\left|": "|", "\\right|": "|",
+        "\\sqrt": "√", "\\rightarrow": "→", "\\Rightarrow": "⇒",
+        "\\Leftrightarrow": "⇔", "\\to": "→", "\\dots": "...", "\\ldots": "...",
+        "\\left|": "|", "\\right|": "|",
         "\\left(": "(", "\\right)": ")", "\\left": "", "\\right": "",
         "\\,": " ", "\\;": " ", "\\!": "", "\\ ": " ",
     }.items():
