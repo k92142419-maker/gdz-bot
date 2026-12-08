@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import os
+import re
 
 import httpx
 from aiohttp import web
@@ -40,6 +41,8 @@ def subject_prompt(subject: str) -> str:
         "Формат ответа:\n"
         "1. Дай краткий ОТВЕТ (готовый результат).\n"
         "2. Затем пошаговое РЕШЕНИЕ с объяснениями простым языком.\n"
+        "ВАЖНО: не используй LaTeX и формулы в $...$ — пиши обычным текстом, "
+        "например «+2°C», «x = 5», «3/4».\n"
         "Если задание на фото — сначала перепиши, что на нём написано. "
         "Если фото нечитаемое — попроси прислать фото получше."
     )
@@ -51,6 +54,27 @@ def subjects_keyboard() -> InlineKeyboardMarkup:
         for code, name in SUBJECTS.items()
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def clean_text(t: str) -> str:
+    """Превращает LaTeX-разметку от нейросети в обычный понятный текст."""
+    t = re.sub(r"\^\{?\\circ\}?", "°", t)                # ^\circ -> градус
+    t = re.sub(r"\\d?frac\{([^{}]+)\}\{([^{}]+)\}", r"\1/\2", t)  # \frac{a}{b} -> a/b
+    t = re.sub(r"\\text\{([^}]*)\}", r"\1", t)           # \text{C} -> C
+    for a, b in {
+        "\\times": "×", "\\cdot": "·", "\\div": "÷", "\\pm": "±",
+        "\\leq": "≤", "\\le": "≤", "\\geq": "≥", "\\ge": "≥",
+        "\\neq": "≠", "\\ne": "≠", "\\approx": "≈", "\\pi": "π",
+        "\\sqrt": "√", "\\left|": "|", "\\right|": "|",
+        "\\left(": "(", "\\right)": ")", "\\left": "", "\\right": "",
+        "\\,": " ", "\\;": " ", "\\!": "", "\\ ": " ",
+    }.items():
+        t = t.replace(a, b)
+    t = re.sub(r"\$\$?", "", t)          # знаки доллара вокруг формул
+    t = re.sub(r"\\[a-zA-Z]+", "", t)    # остальные LaTeX-команды
+    t = re.sub(r"[{}]", "", t)           # лишние фигурные скобки
+    t = re.sub(r"\*{2,}", "", t)         # **жирный** -> обычный
+    return t
 
 
 def current_subject(user_id: int) -> str:
@@ -150,6 +174,7 @@ async def solve(message: Message, text: str | None):
             buf = await bot.download_file(file.file_path)
             photo_bytes = buf.read()
         answer = await ask_ai(message.from_user.id, text, photo_bytes)
+        answer = clean_text(answer)
     except Exception as e:
         answer = (
             "❌ Не удалось получить ответ.\n"
