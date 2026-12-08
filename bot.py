@@ -1,0 +1,187 @@
+# -*- coding: utf-8 -*-
+"""Телеграм-бот «ГДЗ»: решает задания по фото и тексту с помощью ИИ."""
+import asyncio
+import base64
+import os
+
+import httpx
+from aiohttp import web
+from aiogram import Bot, Dispatcher, F
+from aiogram.filters import CommandStart, Command
+from aiogram.types import (
+    Message,
+    CallbackQuery,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
+)
+from aiogram.client.session.aiohttp import AiohttpSession
+
+import config
+
+# ---------------------------------------------------------------- предметы
+
+SUBJECTS = {
+    "math": "Математика",
+    "rus": "Русский язык",
+    "eng": "Английский язык",
+    "bio": "Биология",
+    "geo": "География",
+}
+
+# выбранный предмет для каждого пользователя
+user_subject: dict[int, str] = {}
+
+
+def subject_prompt(subject: str) -> str:
+    return (
+        "Ты — помощник-ГДЗ для школьника. Решай задания по предмету "
+        f"«{SUBJECTS[subject]}». "
+        "Отвечай на русском языке (а для английского языка — с переводом). "
+        "Формат ответа:\n"
+        "1. Дай краткий ОТВЕТ (готовый результат).\n"
+        "2. Затем пошаговое РЕШЕНИЕ с объяснениями простым языком.\n"
+        "Если задание на фото — сначала перепиши, что на нём написано. "
+        "Если фото нечитаемое — попроси прислать фото получше."
+    )
+
+
+def subjects_keyboard() -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text=name, callback_data=f"subj:{code}")]
+        for code, name in SUBJECTS.items()
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def current_subject(user_id: int) -> str:
+    return user_subject.get(user_id, "math")
+
+
+# ---------------------------------------------------------------- ИИ
+
+async def ask_ai(user_id: int, text: str | None, image_bytes: bytes | None) -> str:
+    headers = {
+        "Authorization": f"Bearer {config.OPENROUTER_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    content: list | str
+    if image_bytes:
+        b64 = base64.b64encode(image_bytes).decode()
+        content = [
+            {"type": "text", "text": text or "Реши задание на фото."},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+        ]
+    else:
+        content = text
+
+    body = {
+        "model": config.MODEL,
+        "messages": [
+            {"role": "system", "content": subject_prompt(current_subject(user_id))},
+            {"role": "user", "content": content},
+        ],
+    }
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await client.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers=headers,
+            json=body,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    return data["choices"][0]["message"]["content"]
+
+
+# ---------------------------------------------------------------- бот
+
+def make_bot() -> Bot:
+    # прокси нужен только на бесплатном PythonAnywhere (переменная PROXY_URL)
+    proxy = os.environ.get("PROXY_URL", "")
+    if proxy:
+        return Bot(token=config.BOT_TOKEN, session=AiohttpSession(proxy=proxy))
+    return Bot(token=config.BOT_TOKEN)
+
+
+bot = make_bot()
+dp = Dispatcher()
+
+
+@dp.message(CommandStart())
+async def start(message: Message):
+    user_subject[message.from_user.id] = "math"
+    await message.answer(
+        "👋 Привет! Я бот-ГДЗ.\n\n"
+        "Выбери предмет, а потом пришли задание текстом или фото — "
+        "я пришлю ответ и решение по шагам.",
+        reply_markup=subjects_keyboard(),
+    )
+
+
+@dp.message(Command("subject"))
+async def change_subject(message: Message):
+    await message.answer("Выбери предмет:", reply_markup=subjects_keyboard())
+
+
+@dp.callback_query(F.data.startswith("subj:"))
+async def pick_subject(call: CallbackQuery):
+    code = call.data.split(":", 1)[1]
+    if code in SUBJECTS:
+        user_subject[call.from_user.id] = code
+        await call.message.answer(f"✅ Предмет: {SUBJECTS[code]}\nПрисылай задание!")
+    await call.answer()
+
+
+@dp.message(F.photo)
+async def on_photo(message: Message):
+    await solve(message, text=message.caption)
+
+
+@dp.message(F.text)
+async def on_text(message: Message):
+    await solve(message, text=message.text)
+
+
+async def solve(message: Message, text: str | None):
+    wait = await message.answer("⏳ Думаю над заданием...")
+    try:
+        photo_bytes = None
+        if message.photo:
+            file = await bot.get_file(message.photo[-1].file_id)
+            buf = await bot.download_file(file.file_path)
+            photo_bytes = buf.read()
+        answer = await ask_ai(message.from_user.id, text, photo_bytes)
+    except Exception as e:
+        answer = (
+            "❌ Не удалось получить ответ.\n"
+            f"Причина: {e}\n\n"
+            "Попробуй отправить задание ещё раз."
+        )
+    # Telegram не принимает сообщения длиннее 4096 символов — делим
+    for i in range(0, len(answer), 4000):
+        await message.answer(answer[i:i + 4000])
+    await wait.delete()
+
+
+# ---------------------------------------------------------------- пульс для Render
+
+async def ping_handler(request: web.Request) -> web.Response:
+    return web.Response(text="Bot is running")
+
+
+async def start_web():
+    port = int(os.environ.get("PORT", "8000"))
+    app = web.Application()
+    app.router.add_get("/", ping_handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+
+
+async def main():
+    print("Бот запущен!")
+    await asyncio.gather(start_web(), dp.start_polling(bot))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
