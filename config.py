@@ -1,14 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Настройки бота. Впииши сюда свои ключи и запусти bot.py"""
+"""Настройки бота. Ключи берутся из переменных окружения (Render -> Environment)."""
+import os
 
-# 1) Токен твоего бота от @BotFather в Telegram
-BOT_TOKEN = "8846543286:AAGuefY3yClSKXXDARyiqzVfOst4rQlV0bc"
+# 1) Токен бота и ключи берутся из переменных окружения Render,
+#    чтобы они не попадали на GitHub (иначе ключи автоматически отзывают).
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 
-# 2) Бесплатный ключ с сайта https://openrouter.ai/keys
-OPENROUTER_API_KEY = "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"
-
-# Модель ИИ (должна понимать картинки). Можно заменить на другую с openrouter.ai
-MODEL = "nvidia/nemotron-3.5-super-vl:free"
-
-# Запасная модель — если основная не отвечает, бот попробует эту
-FALLBACK_MODEL = "qwen/qwen2.5-vl-72b-instruct:free"
+# Основной ИИ — Nvidia NIM (ключ с build.nvidia.com)
+NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"

@@ -86,10 +86,6 @@ def current_subject(user_id: int) -> str:
 # ---------------------------------------------------------------- ИИ
 
 async def ask_ai(user_id: int, text: str | None, image_bytes: bytes | None) -> str:
-    headers = {
-        "Authorization": f"Bearer {config.OPENROUTER_API_KEY}",
-        "Content-Type": "application/json",
-    }
     content: list | str
     if image_bytes:
         b64 = base64.b64encode(image_bytes).decode()
@@ -100,20 +96,40 @@ async def ask_ai(user_id: int, text: str | None, image_bytes: bytes | None) -> s
     else:
         content = text
 
+    messages = [
+        {"role": "system", "content": subject_prompt(current_subject(user_id))},
+        {"role": "user", "content": content},
+    ]
+
+    # Провайдеры по порядку: Nvidia NIM, затем OpenRouter (запасной)
+    providers: list[tuple[str, str, str, dict]] = []
+    if config.NVIDIA_API_KEY:
+        providers.append((
+            "https://integrate.api.nvidia.com/v1/chat/completions",
+            config.NVIDIA_API_KEY,
+            config.NVIDIA_MODEL,
+            {"chat_template_kwargs": {"enable_thinking": False}},
+        ))
+    if config.OPENROUTER_API_KEY:
+        for model in (config.MODEL, config.FALLBACK_MODEL):
+            providers.append((
+                "https://openrouter.ai/api/v1/chat/completions",
+                config.OPENROUTER_API_KEY,
+                model,
+                {},
+            ))
+
     last_error: Exception | None = None
-    for model in (config.MODEL, config.FALLBACK_MODEL):
-        body = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": subject_prompt(current_subject(user_id))},
-                {"role": "user", "content": content},
-            ],
-        }
+    for url, key, model, extra in providers:
+        body = {"model": model, "messages": messages, "max_tokens": 4096, **extra}
         try:
             async with httpx.AsyncClient(timeout=120) as client:
                 resp = await client.post(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    headers=headers,
+                    url,
+                    headers={
+                        "Authorization": f"Bearer {key}",
+                        "Content-Type": "application/json",
+                    },
                     json=body,
                 )
                 resp.raise_for_status()
