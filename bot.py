@@ -101,7 +101,7 @@ async def ask_ai(user_id: int, text: str | None, image_bytes: bytes | None) -> s
         {"role": "user", "content": content},
     ]
 
-    # Провайдеры по порядку: Nvidia NIM, затем OpenRouter (запасной)
+    # Провайдер — Nvidia NIM
     providers: list[tuple[str, str, str, dict]] = []
     if config.NVIDIA_API_KEY:
         providers.append((
@@ -110,14 +110,6 @@ async def ask_ai(user_id: int, text: str | None, image_bytes: bytes | None) -> s
             config.NVIDIA_MODEL,
             {"chat_template_kwargs": {"enable_thinking": False}},
         ))
-    if config.OPENROUTER_API_KEY:
-        for model in (config.MODEL, config.FALLBACK_MODEL):
-            providers.append((
-                "https://openrouter.ai/api/v1/chat/completions",
-                config.OPENROUTER_API_KEY,
-                model,
-                {},
-            ))
 
     last_error: Exception | None = None
     for url, key, model, extra in providers:
