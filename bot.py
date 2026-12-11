@@ -127,21 +127,27 @@ async def ask_ai(user_id: int, text: str | None, image_bytes: bytes | None) -> s
     last_error: Exception | None = None
     for url, key, model, extra in providers:
         body = {"model": model, "messages": messages, "max_tokens": 4096, **extra}
-        try:
-            async with httpx.AsyncClient(timeout=120) as client:
-                resp = await client.post(
-                    url,
-                    headers={
-                        "Authorization": f"Bearer {key}",
-                        "Content-Type": "application/json",
-                    },
-                    json=body,
-                )
-                resp.raise_for_status()
-                data = resp.json()
-            return data["choices"][0]["message"]["content"]
-        except Exception as e:
-            last_error = e
+        for attempt in range(3):  # 503 и другие сбои сервера — повторяем
+            try:
+                async with httpx.AsyncClient(timeout=120) as client:
+                    resp = await client.post(
+                        url,
+                        headers={
+                            "Authorization": f"Bearer {key}",
+                            "Content-Type": "application/json",
+                        },
+                        json=body,
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                return data["choices"][0]["message"]["content"]
+            except Exception as e:
+                last_error = e
+                status = getattr(getattr(e, "response", None), "status_code", 0)
+                if status and status < 500:
+                    break  # ошибка ключа/запроса — повторы не помогут
+                if attempt < 2:
+                    await asyncio.sleep(3 * (attempt + 1))
     if last_error is None:
         raise RuntimeError(
             "Ключ NVIDIA_API_KEY не найден. Добавь его на Render -> Environment"
@@ -209,11 +215,17 @@ async def solve(message: Message, text: str | None):
         answer = await ask_ai(message.from_user.id, text, photo_bytes)
         answer = clean_text(answer)
     except Exception as e:
-        answer = (
-            "❌ Не удалось получить ответ.\n"
-            f"Причина: {e}\n\n"
-            "Попробуй отправить задание ещё раз."
-        )
+        if "503" in str(e) or "502" in str(e) or "504" in str(e):
+            answer = (
+                "⏳ Сервер ИИ сейчас перегружен.\n"
+                "Подожди минуту и отправь задание ещё раз."
+            )
+        else:
+            answer = (
+                "❌ Не удалось получить ответ.\n"
+                f"Причина: {e}\n\n"
+                "Попробуй отправить задание ещё раз."
+            )
     # Telegram не принимает сообщения длиннее 4096 символов — делим по абзацам
     parts: list[str] = []
     for para in answer.split("\n\n"):
