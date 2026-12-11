@@ -100,22 +100,28 @@ async def ask_ai(user_id: int, text: str | None, image_bytes: bytes | None) -> s
     else:
         content = text
 
-    body = {
-        "model": config.MODEL,
-        "messages": [
-            {"role": "system", "content": subject_prompt(current_subject(user_id))},
-            {"role": "user", "content": content},
-        ],
-    }
-    async with httpx.AsyncClient(timeout=120) as client:
-        resp = await client.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers=headers,
-            json=body,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-    return data["choices"][0]["message"]["content"]
+    last_error: Exception | None = None
+    for model in (config.MODEL, config.FALLBACK_MODEL):
+        body = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": subject_prompt(current_subject(user_id))},
+                {"role": "user", "content": content},
+            ],
+        }
+        try:
+            async with httpx.AsyncClient(timeout=120) as client:
+                resp = await client.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers=headers,
+                    json=body,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+            return data["choices"][0]["message"]["content"]
+        except Exception as e:
+            last_error = e
+    raise last_error  # type: ignore[misc]
 
 
 # ---------------------------------------------------------------- бот
